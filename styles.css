@@ -321,6 +321,15 @@ input[type="file"] { font-size: 0.88rem; color: var(--muted); width: 100%; }
 .advanced-tools { border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; background: var(--surface); }
 .advanced-tools summary { cursor: pointer; font-weight: 700; padding: 4px; }
 #edital-prompt-parts { flex-wrap: wrap; margin-top: 10px; }
+.countdown-line { font-size: 1.1rem; font-weight: 700; color: var(--primary); }
+.check-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) 32px; align-items: center; gap: 8px; }
+.check-row input[type="checkbox"], .check-line input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--primary); }
+.check-row input[type="text"] { min-width: 0; }
+.check-line { display: flex; flex-direction: row; align-items: center; gap: 10px; }
+.plan-day.completed { border: 1px solid var(--ok); }
+.plan-day.today { box-shadow: 0 0 0 2px var(--primary); }
+#plan-week-label { text-align: center; font-size: 0.85rem; }
+#enrollment-card summary { cursor: pointer; }
 
 .timer-clock { font-variant-numeric: tabular-nums; font-weight: 700; font-size: 1.05rem; }
 

@@ -33,6 +33,8 @@
       <section id="screen-home" class="screen active">
         <div class="card">
           <p class="small" id="home-concurso-label">Nenhum concurso selecionado</p>
+          <p id="home-countdown" class="countdown-line">Sem data de prova. Preencha no cadastro.</p>
+          <button id="home-edit-contest" class="btn-link">Preencher ou editar dados do concurso</button>
           <h1 id="home-title">Pronto para um bloco curto?</h1>
           <p class="muted" id="home-subtitle">5 itens por vez. Sem pressão e sem acumular dias perdidos.</p>
           <button id="start-now-btn" class="btn-hero">Começar agora</button>
@@ -40,6 +42,7 @@
             <button id="hard-day-btn" class="btn-ghost btn-sm grow">Dia difícil (só 5 questões)</button>
             <button id="load-sample-btn" class="btn-ghost btn-sm grow hidden">Carregar exemplo rápido</button>
           </div>
+          <button id="home-plan-btn" class="btn-ghost">Ver cronograma da semana</button>
         </div>
 
         <div class="card" id="home-today-card">
@@ -59,7 +62,29 @@
             </div>
           </div>
           <p class="small">Entre os blocos: pausa de 5 minutos. Se perder um dia, ele é redistribuído automaticamente.</p>
+          <p id="home-plan-warning" class="banner hidden"></p>
         </div>
+
+        <div class="card">
+          <h3>O que levar</h3>
+          <p class="small">Marque e edite sua lista. Ela fica salva neste concurso.</p>
+          <div id="packing-list" class="list"></div>
+          <button id="packing-add-btn" class="btn-ghost btn-sm">+ Adicionar item</button>
+        </div>
+
+        <div id="enrollment-alert" class="banner hidden"></div>
+        <details class="card" id="enrollment-card">
+          <summary><strong>Inscrição e pagamento</strong></summary>
+          <p class="small">Preencha os prazos e o link oficial. Avisos param quando você marcar cada etapa.</p>
+          <label>Inscrições começam <input type="date" id="enroll-start" /></label>
+          <label>Inscrições terminam <input type="date" id="enroll-end" /></label>
+          <label>Pagamento até <input type="date" id="enroll-payment" /></label>
+          <label>Link oficial <input type="url" id="enroll-url" placeholder="https://..." /></label>
+          <button id="enroll-open-link" class="btn-ghost btn-sm hidden">Abrir página oficial</button>
+          <label class="check-line"><input type="checkbox" id="enroll-done" /> Já me inscrevi</label>
+          <label class="check-line"><input type="checkbox" id="payment-done" /> Já paguei</label>
+          <label class="check-line"><input type="checkbox" id="payment-exempt" /> Sou isento(a)</label>
+        </details>
 
         <div class="grid-2">
           <div class="card center">
@@ -222,6 +247,14 @@
             </div>
             <div id="pv-subjects" class="list"></div>
             <button id="pv-add-subject-btn" class="btn-ghost btn-sm">+ Adicionar matéria</button>
+            <details class="card-subtle" open>
+              <summary><strong>O que levar e inscrição</strong></summary>
+              <label>O que levar (um item por linha) <textarea id="pv-packing" placeholder="Só inclua o que estiver no edital"></textarea></label>
+              <label>Inscrições começam <input type="date" id="pv-enroll-start" /></label>
+              <label>Inscrições terminam <input type="date" id="pv-enroll-end" /></label>
+              <label>Pagamento até <input type="date" id="pv-enroll-payment" /></label>
+              <label>Link oficial <input type="url" id="pv-enroll-url" placeholder="https://..." /></label>
+            </details>
             <button id="pv-save-concurso-btn" class="btn-primary">Salvar concurso e gerar plano</button>
           </div>
         </div>
@@ -284,10 +317,15 @@
         <div id="mtab-plano" class="list hidden">
           <div class="card">
             <div class="row-between">
-              <h3>Plano até a prova</h3>
+              <h3>Cronograma da semana</h3>
               <button id="plan-regen-btn" class="btn-ghost btn-sm">Redistribuir</button>
             </div>
             <p class="small" id="plan-meta">Mais tempo para matérias que valem mais. Último terço reservado para revisão.</p>
+            <div class="row-between">
+              <button id="plan-week-prev" class="btn-ghost btn-sm">Semana anterior</button>
+              <strong id="plan-week-label"></strong>
+              <button id="plan-week-next" class="btn-ghost btn-sm">Próxima semana</button>
+            </div>
             <div id="plan-list" class="list"></div>
           </div>
         </div>

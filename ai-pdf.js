@@ -143,19 +143,20 @@ function splitEditalText(editalText, maxChars = 28000, cargo = '') {
   const terms = [/conte.{0,2}do program.{0,2}tico/i, /conhecimentos gerais/i, /conhecimentos espec.{0,2}ficos/i, /anexo/i, /quadro de provas/i, /data da prova/i, /cargo/i];
   if (cargo.trim()) terms.unshift(new RegExp(cargo.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
   const ranked = pages.map((text, index) => ({ text, index, score: terms.reduce((n, re) => n + (re.test(text) ? 1 : 0), 0) }) ).sort((a, b) => b.score - a.score || a.index - b.index);
-  const chosen = [];
-  let used = 0;
-  for (const page of ranked) {
-    if (used + page.text.length > 120000 && chosen.length) continue;
-    chosen.push(page);
-    used += page.text.length;
-  }
+  const chosen = ranked;
   chosen.sort((a, b) => a.index - b.index);
   const chunks = [];
   let current = '';
   for (const page of chosen) {
-    if (current && current.length + page.text.length > maxChars) { chunks.push(current); current = ''; }
-    current += page.text + '\n\n';
+    let remaining = page.text + '\n\n';
+    while (remaining.length) {
+      const room = maxChars - current.length;
+      if (room <= 0) { chunks.push(current); current = ''; continue; }
+      const take = Math.min(room, remaining.length);
+      current += remaining.slice(0, take);
+      remaining = remaining.slice(take);
+      if (current.length >= maxChars) { chunks.push(current); current = ''; }
+    }
   }
   if (current) chunks.push(current);
   return { chunks, totalPages: pages.length, analyzedPages: chosen.length, totalChars: String(editalText || '').length,
@@ -163,9 +164,10 @@ function splitEditalText(editalText, maxChars = 28000, cargo = '') {
 }
 
 function buildEditalPrompt(editalText, cargo, options = {}) {
-  const analysis = splitEditalText(editalText, 28000, cargo || '');
-  const part = Math.min(Math.max(1, options.part || 1), analysis.chunks.length || 1);
-  const snippet = analysis.chunks[part - 1] || String(editalText || '').slice(0, 28000);
+  const fullText = String(editalText || '');
+  const analysis = options.part ? splitEditalText(fullText, 28000, cargo || '') : null;
+  const part = options.part ? Math.min(Math.max(1, options.part), analysis.chunks.length || 1) : null;
+  const promptText = part ? analysis.chunks[part - 1] : fullText;
   return `Você é um assistente especialista em editais de concursos públicos brasileiros.
 Analise o texto do edital abaixo para o cargo: "${cargo || 'Cargo principal mencionado no edital'}".
 
@@ -175,6 +177,8 @@ Responda SOMENTE com JSON válido neste formato exato:
   "cargo": "Nome do cargo escolhido",
   "dataProva": "AAAA-MM-DD ou vazio se não constar",
   "formatoAlternativas": "5 (A-E)" ,
+  "oQueLevar": ["Item escrito no edital"],
+  "inscricao": {"inicio": "AAAA-MM-DD ou vazio", "fim": "AAAA-MM-DD ou vazio", "pagamentoAte": "AAAA-MM-DD ou vazio", "linkOficial": "URL ou vazio"},
   "materias": [
     {
       "nome": "Língua Portuguesa",
@@ -187,15 +191,17 @@ Responda SOMENTE com JSON válido neste formato exato:
 }
 
 Regras:
-- Liste TODAS as materias gerais e especificas e TODOS os topicos do cargo escolhido. Nao resuma, una ou omita disciplinas. Confira anexos, quadro de provas, listas e tabelas.
-- Esta e a parte ${part} de ${analysis.chunks.length}. Se houver duvida, inclua o item para a pessoa conferir.
+- Leia o texto ${part ? `da parte ${part} de ${analysis.chunks.length}` : 'inteiro'}, inclusive todos os anexos no final. Liste cada disciplina separadamente e todos os tópicos, sem resumir ou omitir.
+- Divida conhecimentos específicos por assunto em tópicos separados.
+- Extraia itens de "O que levar" e datas/link de inscrição e pagamento somente quando estiverem escritos. Nunca invente, deduza ou complete informação ausente; use lista vazia ou texto vazio.
+- Se a informação estiver ambígua, preserve o texto e marque a matéria com "precisaConferencia": true para a pessoa conferir.
 - "tipo" deve ser "especifica" (conhecimentos específicos do cargo) ou "geral".
-- Se não houver número de questões ou peso explícito, estime 5 e peso 1 (ou deixe 1).
+- Não estime número de questões nem peso: use null quando não estiverem escritos.
 - Extraia todos os tópicos cobrados para o cargo escolhido em português claro.
 - Não invente data da prova se não estiver escrita no edital.
 
-TEXTO DO EDITAL:
-${snippet}`;
+TEXTO ${part ? `DA PARTE ${part}` : 'COMPLETO'} DO EDITAL (${promptText.length} caracteres${part ? '' : '; não omita o final'}):
+${promptText}`;
 }
 
 function buildTopicBatchPrompt({ concursoNome, cargo, materia, topico, formatoAlternativas, qtdFlashcards = 3, qtdQuestoes = 3 }) {

@@ -11,13 +11,18 @@ const state = {
   screen: 'home',
   mtab: 'concursos',
   concursos: [],
+  logs: [],
   activeConcursoId: null,
   items: [],
   revFilter: 'all',
   session: null, // { concursoId, mode, queueIds, index, totalInitial, revealed, selectedOpt, answered, doneCount, startedAt }
   timer: { phaseIdx: 0, remaining: TIMER_PHASES[0].seconds, running: false, interval: null },
   editalText: '',
-  editalDraft: null
+  editalDraft: null,
+  starting: false,
+  generating: false,
+  planWeekOffset: 0,
+  editingConcursoId: null
 };
 
 // ---------- Util ----------
@@ -67,29 +72,23 @@ function generatePlan(concurso) {
     ? Math.max(3, Math.min(365, window.daysBetween(today, concurso.dataProva)))
     : 30;
 
-  // Último terço reservado para revisão
-  const studyDays = Math.max(2, Math.floor((totalDays * 2) / 3));
-
-  // Monta filas ponderadas de específicas e gerais
-  const buildWeighted = (tipo) => {
-    const out = [];
-    for (const m of materias) {
-      const isEsp = (m.tipo || 'geral') === 'especifica';
-      if ((tipo === 'especifica') !== isEsp) continue;
-      const peso = Math.max(1, Number(m.questoes || 1) * Number(m.peso || 1));
-      const topics = (m.topicos && m.topicos.length ? m.topicos : ['Geral']);
-      const repeats = peso >= 15 ? 3 : peso >= 8 ? 2 : 1;
-      for (let r = 0; r < repeats; r++) {
-        for (const t of topics) out.push({ materia: m.nome, topico: t, weight: peso });
-      }
+  // Reserva o último terço para revisão e distribui todos os tópicos nos dias de conteúdo.
+  const studyDays = Math.max(1, Math.floor((totalDays * 2) / 3));
+  const allTopics = [];
+  const seen = new Set();
+  for (const materia of materias) {
+    const topics = materia.topicos && materia.topicos.length ? materia.topicos : ['Geral'];
+    for (const topico of topics) {
+      const key = `${materia.nome}::${topico}`.toLocaleLowerCase('pt-BR');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      allTopics.push({ materia: materia.nome || 'Matéria', topico, tipo: materia.tipo === 'especifica' ? 'especifica' : 'geral' });
     }
-    return out;
-  };
-
-  let espQueue = buildWeighted('especifica');
-  let gerQueue = buildWeighted('geral');
-  if (!espQueue.length && gerQueue.length) espQueue = gerQueue.slice();
-  if (!gerQueue.length && espQueue.length) gerQueue = espQueue.slice();
+  }
+  const byDay = Array.from({ length: studyDays }, () => []);
+  for (const type of ['especifica', 'geral']) {
+    allTopics.filter((topic) => topic.tipo === type).forEach((topic, index) => byDay[index % studyDays].push(topic));
+  }
 
   const plan = [];
   for (let d = 0; d < totalDays; d++) {
@@ -99,15 +98,18 @@ function generatePlan(concurso) {
       plan.push({
         date,
         phase: 'revisao',
+        topicos: [],
         especifica: { materia: 'Revisão geral', topico: 'Específicas + erros recentes' },
         geral: { materia: 'Revisão geral', topico: 'Gerais + flashcards' }
       });
     } else {
-      const e = espQueue.length ? espQueue[d % espQueue.length] : { materia: 'Específicas', topico: 'Estudo livre' };
-      const g = gerQueue.length ? gerQueue[d % gerQueue.length] : { materia: 'Gerais', topico: 'Estudo livre' };
+      const topics = byDay[d] || [];
+      const e = topics.find((topic) => topic.tipo === 'especifica') || topics[0] || { materia: 'Específicas', topico: 'Estudo livre' };
+      const g = topics.find((topic) => topic.tipo === 'geral') || topics.find((topic) => topic !== e) || { materia: 'Gerais', topico: 'Estudo livre' };
       plan.push({
         date,
         phase: 'conteudo',
+        topicos: topics,
         especifica: { materia: e.materia, topico: e.topico },
         geral: { materia: g.materia, topico: g.topico }
       });
@@ -118,8 +120,10 @@ function generatePlan(concurso) {
 
 function getTodayPlan(concurso) {
   if (!concurso) return null;
-  if (!Array.isArray(concurso.plan) || !concurso.plan.length) {
+  const needsTopicCoverage = Array.isArray(concurso.plan) && concurso.plan.some((day) => day.phase === 'conteudo' && !Array.isArray(day.topicos));
+  if (!Array.isArray(concurso.plan) || !concurso.plan.length || needsTopicCoverage) {
     concurso.plan = generatePlan(concurso);
+    window.db.put('concursos', concurso);
   }
   const today = window.todayKey(0);
   let entry = concurso.plan.find((p) => p.date === today);
@@ -148,7 +152,7 @@ async function init() {
 }
 
 async function refreshAll() {
-  state.concursos = await window.db.getAll('concursos');
+  [state.concursos, state.logs] = await Promise.all([window.db.getAll('concursos'), window.db.getAll('logs')]);
   const savedActive = await window.db.getSetting('activeConcursoId', null);
   if (savedActive && state.concursos.some((c) => c.id === savedActive)) {
     state.activeConcursoId = savedActive;
@@ -288,13 +292,21 @@ function renderHome() {
     $('home-subtitle').textContent = 'Carregue um exemplo rápido ou crie seu concurso em "Concursos".';
     $('home-phase-chip').textContent = 'Sem plano';
     $('home-today-summary').textContent = 'Você pode testar agora mesmo com o botão "Carregar exemplo rápido".';
+    $('home-plan-warning').classList.add('hidden');
     $('block-1-label').textContent = 'Específicas';
     $('block-2-label').textContent = 'Gerais';
+    $('home-countdown').textContent = 'Cadastre ou selecione um concurso para ver a data da prova.';
+    $('packing-list').innerHTML = '<p class="small">Selecione um concurso para montar sua lista.</p>';
+    $('enrollment-alert').classList.add('hidden');
+    ['enroll-start', 'enroll-end', 'enroll-payment', 'enroll-url'].forEach((id) => { $(id).value = ''; });
+    ['enroll-done', 'payment-done', 'payment-exempt'].forEach((id) => { $(id).checked = false; });
+    $('enroll-open-link').classList.add('hidden');
     return;
   }
 
   const daysLeft = c.dataProva ? window.daysBetween(window.todayKey(0), c.dataProva) : null;
-  $('home-concurso-label').textContent = `${c.nome}${c.cargo ? ' · ' + c.cargo : ''}${daysLeft !== null && daysLeft >= 0 ? ` · ${daysLeft}d p/ prova` : ''}`;
+  $('home-concurso-label').textContent = `${c.nome}${c.cargo ? ' · ' + c.cargo : ''}`;
+  $('home-countdown').textContent = daysLeft === null ? 'Sem data de prova. Preencha no cadastro.' : daysLeft < 0 ? 'Prova realizada' : daysLeft === 0 ? 'É hoje' : `Faltam ${daysLeft} ${daysLeft === 1 ? 'dia' : 'dias'} para a prova`;
   $('home-title').textContent = due.length ? `Você tem ${due.length} para revisar` : 'Tudo em dia por hoje!';
   $('home-subtitle').textContent = due.length
     ? 'Um bloco curto de 5 itens já faz diferença.'
@@ -309,14 +321,144 @@ function renderHome() {
       : 'Dois blocos leves de 25 min, com pausa de 5 min entre eles.';
     $('block-1-label').textContent = `${plan.especifica.materia} — ${plan.especifica.topico}`;
     $('block-2-label').textContent = `${plan.geral.materia} — ${plan.geral.topico}`;
+    const extraCount = (c.plan || []).filter((day) => day.phase === 'conteudo' && (day.topicos || []).length > 2).length;
+    $('home-plan-warning').textContent = extraCount ? `Seu plano tem mais assuntos que dias disponíveis. ${extraCount} dia(s) incluem mais de dois tópicos para não deixar nenhum de fora.` : '';
+    $('home-plan-warning').classList.toggle('hidden', !extraCount);
   } else {
     $('home-phase-chip').textContent = 'Sem matérias';
     $('home-today-summary').textContent = 'Adicione matérias no edital ou manualmente em "Concursos".';
+    $('home-plan-warning').classList.add('hidden');
+  }
+  renderPackingList(c);
+  renderEnrollment(c);
+}
+
+function renderPackingList(concurso) {
+  const list = $('packing-list');
+  const items = Array.isArray(concurso.oQueLevar) ? concurso.oQueLevar : [];
+  if (!items.length) {
+    list.innerHTML = '<p class="small">Adicione os itens confirmados para esta prova.</p>';
+  } else {
+    list.innerHTML = items.map((item, index) => {
+      const entry = typeof item === 'string' ? { text: item, checked: false } : item;
+      return `<div class="check-row"><input type="checkbox" data-pack-check="${index}" ${entry.checked ? 'checked' : ''} aria-label="Marcar ${esc(entry.text || 'item')}"><input type="text" data-pack-text="${index}" value="${esc(entry.text || '')}" aria-label="Editar item"><button class="btn-link" data-pack-remove="${index}" aria-label="Excluir item">×</button></div>`;
+    }).join('');
+    list.querySelectorAll('[data-pack-check], [data-pack-text]').forEach((input) => input.onchange = async () => {
+      const index = Number(input.dataset.packCheck ?? input.dataset.packText);
+      const updated = [...(concurso.oQueLevar || [])].map((entry) => typeof entry === 'string' ? { text: entry, checked: false } : { ...entry });
+      if (input.dataset.packCheck !== undefined) updated[index].checked = input.checked;
+      else updated[index].text = input.value.trim();
+      concurso.oQueLevar = updated; await window.db.put('concursos', concurso);
+    });
+    list.querySelectorAll('[data-pack-remove]').forEach((button) => button.onclick = async () => {
+      concurso.oQueLevar.splice(Number(button.dataset.packRemove), 1); await window.db.put('concursos', concurso); renderHome();
+    });
   }
 }
 
+function enrollmentWarnings(concurso) {
+  const info = concurso.inscricao || {};
+  const today = window.todayKey(0);
+  const messages = [];
+  const add = (date, label, done) => {
+    if (!date || done) return;
+    const days = window.daysBetween(today, date);
+    if (days < 0) messages.push(`${label}: prazo encerrado.`);
+    else if (days <= 7) messages.push(days === 0 ? `${label}: é hoje.` : `${label}: faltam ${days} dias.`);
+  };
+  if (!info.jaMeInscrevi && info.inicio) {
+    const daysToStart = window.daysBetween(today, info.inicio);
+    if (daysToStart >= 0 && daysToStart <= 7) messages.push(daysToStart === 0 ? 'Inscrições começam hoje.' : `Inscrições começam em ${daysToStart} dias.`);
+  }
+  if (!info.jaMeInscrevi) add(info.fim, 'Inscrição', false);
+  if (!info.jaPaguei && !info.isento) add(info.pagamentoAte, 'Pagamento', false);
+  return messages;
+}
+
+function renderEnrollment(concurso) {
+  const info = concurso.inscricao || {};
+  $('enroll-start').value = info.inicio || '';
+  $('enroll-end').value = info.fim || '';
+  $('enroll-payment').value = info.pagamentoAte || '';
+  $('enroll-url').value = info.linkOficial || '';
+  $('enroll-open-link').classList.toggle('hidden', !/^https?:\/\//i.test(info.linkOficial || ''));
+  $('enroll-done').checked = Boolean(info.jaMeInscrevi);
+  $('payment-done').checked = Boolean(info.jaPaguei);
+  $('payment-exempt').checked = Boolean(info.isento);
+  const warnings = enrollmentWarnings(concurso);
+  $('enrollment-alert').textContent = warnings.join(' ');
+  $('enrollment-alert').classList.toggle('hidden', warnings.length === 0);
+}
+
+async function saveEnrollmentField(field, value) {
+  const c = getActiveConcurso(); if (!c) return;
+  c.inscricao = { ...(c.inscricao || {}), [field]: value };
+  await window.db.put('concursos', c);
+  renderEnrollment(c);
+}
+
+function openContestEditor(id) {
+  const target = state.concursos.find((item) => item.id === id);
+  if (!target) return;
+  state.editingConcursoId = target.id;
+  $('new-c-name').value = target.nome || '';
+  $('new-c-cargo').value = target.cargo || '';
+  $('new-c-date').value = target.dataProva || '';
+  $('new-c-format').value = target.formatoAlternativas || '5 (A-E)';
+  $('new-c-subjects').value = (target.materias || []).map((subject) => subject.nome).join('\n');
+  $('add-concurso-btn').textContent = 'Salvar alterações';
+  $('manual-form').classList.remove('hidden');
+  showScreen('manage');
+  showManageTab('concursos');
+  $('manual-form').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
 // ---------- ESTUDO (blocos de 5 + repetição espaçada) ----------
+function getTodayStudyTopics(concurso) {
+  const day = getTodayPlan(concurso);
+  if (!day || day.phase === 'revisao') return [];
+  const topics = [day.especifica, day.geral].filter((item) => item && item.materia && item.topico && item.topico !== 'Estudo livre');
+  return topics.filter((item, index) => topics.findIndex((other) => other.materia === item.materia && other.topico === item.topico) === index);
+}
+
+function getTopicItems(concursoId, topic) {
+  return getActiveItems().filter((item) => item.concursoId === concursoId && item.materia === topic.materia && item.topico === topic.topico);
+}
+
+function openGeneratorForTopic(topic) {
+  showScreen('manage');
+  showManageTab('gerar');
+  const subject = $('gen-subject');
+  subject.value = topic.materia;
+  subject.dispatchEvent(new Event('change'));
+  $('gen-topic').value = topic.topico;
+  toast('Sem chave do Gemini: gere os itens para este tópico ou cole um JSON.');
+}
+
+async function generateTopicItems(concurso, topic, apiKey, model) {
+  const prompt = window.aiPdf.buildTopicBatchPrompt({
+    concursoNome: concurso.nome,
+    cargo: concurso.cargo,
+    materia: topic.materia,
+    topico: topic.topico,
+    formatoAlternativas: concurso.formatoAlternativas,
+    qtdFlashcards: 3,
+    qtdQuestoes: 3
+  });
+  const raw = await window.aiPdf.callGemini({ prompt, apiKey, model });
+  const parsed = window.aiPdf.extractJson(raw);
+  const { items } = window.aiPdf.normalizeItems(parsed, concurso.id, topic.materia, topic.topico);
+  for (const item of items) await window.db.put('items', item);
+  const cacheKey = `${concurso.id}::${topic.materia}::${topic.topico}`.toLowerCase();
+  await window.db.put('cache', { key: cacheKey, at: new Date().toISOString(), count: items.length });
+  return items;
+}
+
 async function startSession({ mode = 'normal', customIds = null } = {}) {
+  if (state.starting) return;
+  state.starting = true;
+  $('start-now-btn').disabled = true;
+  try {
   const c = getActiveConcurso();
   if (!c) {
     toast('Crie ou carregue um concurso primeiro.');
@@ -336,10 +478,29 @@ async function startSession({ mode = 'normal', customIds = null } = {}) {
       return;
     }
   } else {
-    const due = getDueItems(false);
-    // Prioriza erros primeiro, depois demais pendentes
-    due.sort((a, b) => ((b.sr && b.sr.lastResult === 'wrong') ? 1 : 0) - ((a.sr && a.sr.lastResult === 'wrong') ? 1 : 0));
-    queueIds = due.slice(0, 5).map((i) => i.id);
+    const topics = getTodayStudyTopics(c);
+    const missing = topics.filter((topic) => !getTopicItems(c.id, topic).length);
+    if (missing.length) {
+      const apiKey = await window.db.getSetting('geminiApiKey', '');
+      if (!apiKey) { openGeneratorForTopic(missing[0]); return; }
+      if (state.generating) return;
+      state.generating = true;
+      try {
+        for (const topic of missing) await generateTopicItems(c, topic, apiKey, await window.db.getSetting('geminiModel', window.DEFAULT_MODEL));
+      } catch (error) {
+        toast(`Não consegui gerar o tópico de hoje: ${error.message}`);
+        return;
+      } finally { state.generating = false; }
+      await refreshAll();
+    }
+    const pendingErrors = getActiveItems().filter((item) => item.sr && item.sr.lastResult === 'wrong' && !item.sr.mastered).slice(0, 2);
+    queueIds = pendingErrors.map((item) => item.id);
+    const topicPools = topics.map((topic) => getTopicItems(c.id, topic).filter((item) => !queueIds.includes(item.id)));
+    // Reserve at least one space for each of today's specific and general topics.
+    for (const pool of topicPools) if (pool.length && queueIds.length < 5) queueIds.push(pool.shift().id);
+    for (const pool of topicPools) while (pool.length && queueIds.length < 5) queueIds.push(pool.shift().id);
+    const due = getDueItems(false).filter((item) => !queueIds.includes(item.id));
+    for (const item of due) if (queueIds.length < 5) queueIds.push(item.id);
   }
 
   state.session = {
@@ -356,6 +517,10 @@ async function startSession({ mode = 'normal', customIds = null } = {}) {
   };
   await window.db.setSetting('pausedSession', state.session);
   showScreen('study');
+  } finally {
+    state.starting = false;
+    $('start-now-btn').disabled = false;
+  }
 }
 
 function getCurrentStudyItem() {
@@ -555,13 +720,15 @@ async function advanceSession() {
 
   if (s.index >= s.queueIds.length) {
     // Registra dia feito (especialmente útil no Dia difícil)
-    await window.db.put('logs', {
+    const log = {
       id: `${window.todayKey(0)}_${s.concursoId}`,
       date: window.todayKey(0),
       concursoId: s.concursoId,
       mode: s.mode,
       count: s.doneCount
-    });
+    };
+    await window.db.put('logs', log);
+    state.logs = [...state.logs.filter((entry) => entry.id !== log.id), log];
     await window.db.setSetting('pausedSession', null);
   } else {
     await window.db.setSetting('pausedSession', s);
@@ -710,6 +877,7 @@ function renderManage() {
           </div>
           <div class="row">
             ${active ? '' : `<button class="btn-sm btn-primary" data-activate="${esc(c.id)}">Usar</button>`}
+            <button class="btn-sm btn-ghost" data-edit="${esc(c.id)}">Editar</button>
             <button class="btn-sm btn-ghost" data-del="${esc(c.id)}">Excluir</button>
           </div>
         </div>
@@ -737,6 +905,9 @@ function renderManage() {
         toast('Concurso excluído.');
       };
     });
+    cl.querySelectorAll('[data-edit]').forEach((b) => {
+      b.onclick = () => openContestEditor(b.dataset.edit);
+    });
   }
 
   // Gerar lote por tópico
@@ -761,19 +932,25 @@ function renderManage() {
   } else {
     if (!c.plan || !c.plan.length) c.plan = generatePlan(c);
     const today = window.todayKey(0);
-    const upcoming = c.plan.filter((d) => d.date >= today).slice(0, 14);
-    $('plan-meta').textContent = `${c.plan.length} dias no plano até a prova. Último terço reservado para revisão. Dias perdidos são redistribuídos.`;
-    pl.innerHTML = upcoming.length
-      ? upcoming.map((d) => `
-        <div class="plan-day ${d.date === today ? 'today' : ''}">
-          <div>
-            <strong>${formatDateBR(d.date)}${d.date === today ? ' (Hoje)' : ''}</strong>
-            <div class="small">B1: ${esc(d.especifica.materia)} — ${esc(d.especifica.topico)}</div>
-            <div class="small">B2: ${esc(d.geral.materia)} — ${esc(d.geral.topico)}</div>
-          </div>
-          <span class="chip ${d.phase === 'revisao' ? 'warn' : 'ok'}">${d.phase === 'revisao' ? 'Revisão' : 'Conteúdo'}</span>
-        </div>`).join('')
-      : '<p class="muted">Adicione matérias ou clique em "Redistribuir" para montar o plano.</p>';
+    const monday = new Date(`${today}T00:00:00`);
+    monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7) + (state.planWeekOffset * 7));
+    const weekDates = Array.from({ length: 7 }, (_, index) => {
+      const date = new Date(monday); date.setDate(monday.getDate() + index);
+      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    });
+    const multipleDays = c.plan.filter((day) => day.phase === 'conteudo' && (day.topicos || []).length > 2).length;
+    $('plan-meta').textContent = `${c.plan.length} dias no plano. Todos os tópicos estão incluídos; ${multipleDays} dia(s) têm mais de dois quando necessário.`;
+    $('plan-week-label').textContent = `${formatDateBR(weekDates[0])} a ${formatDateBR(weekDates[6])}`;
+    const dayMap = new Map(c.plan.map((day) => [day.date, day]));
+    pl.innerHTML = weekDates.map((date) => {
+      const day = dayMap.get(date);
+      const done = state.logs.some((log) => log.concursoId === c.id && log.date === date);
+      const topics = day && day.topicos && day.topicos.length ? day.topicos : day ? [day.especifica, day.geral] : [];
+      return `<div class="plan-day ${date === today ? 'today' : ''} ${done ? 'completed' : ''}">
+        <div><strong>${formatDateBR(date)}${date === today ? ' (Hoje)' : ''}</strong>${topics.map((topic) => `<div class="small">${esc(topic.materia)} — ${esc(topic.topico)}</div>`).join('') || '<div class="small">Sem atividade planejada</div>'}</div>
+        <span class="chip ${done ? 'ok' : (day && day.phase === 'revisao' ? 'warn' : 'ok')}">${done ? 'Concluído' : (day ? (day.phase === 'revisao' ? 'Revisão' : 'Conteúdo') : '—')}</span>
+      </div>`;
+    }).join('');
   }
 }
 
@@ -786,6 +963,11 @@ function renderEditalPreview() {
   $('pv-cargo').value = d.cargo || '';
   $('pv-date').value = /^\d{4}-\d{2}-\d{2}$/.test(d.dataProva || '') ? d.dataProva : '';
   $('pv-format').value = d.formatoAlternativas || '5 (A-E)';
+  $('pv-packing').value = (d.oQueLevar || []).map((item) => typeof item === 'string' ? item : item.text || '').filter(Boolean).join('\n');
+  $('pv-enroll-start').value = d.inscricao && d.inscricao.inicio || '';
+  $('pv-enroll-end').value = d.inscricao && d.inscricao.fim || '';
+  $('pv-enroll-payment').value = d.inscricao && d.inscricao.pagamentoAte || '';
+  $('pv-enroll-url').value = d.inscricao && d.inscricao.linkOficial || '';
 
   const box = $('pv-subjects');
   box.innerHTML = (d.materias || []).map((m, i) => `
@@ -804,8 +986,8 @@ function renderEditalPreview() {
         </label>
       </div>
       <div class="grid-2">
-        <label>Nº questões <input type="number" data-f="questoes" min="1" value="${esc(m.questoes || 5)}" /></label>
-        <label>Peso <input type="number" data-f="peso" min="1" step="0.5" value="${esc(m.peso || 1)}" /></label>
+        <label>Nº questões <input type="number" data-f="questoes" min="1" value="${m.questoes == null ? '' : esc(m.questoes)}" /></label>
+        <label>Peso <input type="number" data-f="peso" min="1" step="0.5" value="${m.peso == null ? '' : esc(m.peso)}" /></label>
       </div>
       <label>Tópicos (um por linha)
         <textarea data-f="topicos" style="min-height:70px">${esc((m.topicos || []).join('\n'))}</textarea>
@@ -827,13 +1009,21 @@ function syncDraftFromInputs() {
   state.editalDraft.cargo = $('pv-cargo').value.trim();
   state.editalDraft.dataProva = $('pv-date').value.trim();
   state.editalDraft.formatoAlternativas = $('pv-format').value.trim() || '5 (A-E)';
+  state.editalDraft.oQueLevar = $('pv-packing').value.split('\n').map((line) => line.trim()).filter(Boolean);
+  state.editalDraft.inscricao = {
+    ...(state.editalDraft.inscricao || {}),
+    inicio: $('pv-enroll-start').value,
+    fim: $('pv-enroll-end').value,
+    pagamentoAte: $('pv-enroll-payment').value,
+    linkOficial: $('pv-enroll-url').value.trim()
+  };
   const mats = [];
   document.querySelectorAll('#pv-subjects .subject-block').forEach((el) => {
     mats.push({
       nome: el.querySelector('[data-f="nome"]').value.trim() || 'Matéria',
       tipo: el.querySelector('[data-f="tipo"]').value,
-      questoes: Number(el.querySelector('[data-f="questoes"]').value) || 5,
-      peso: Number(el.querySelector('[data-f="peso"]').value) || 1,
+      questoes: el.querySelector('[data-f="questoes"]').value ? Number(el.querySelector('[data-f="questoes"]').value) : null,
+      peso: el.querySelector('[data-f="peso"]').value ? Number(el.querySelector('[data-f="peso"]').value) : null,
       topicos: el.querySelector('[data-f="topicos"]').value.split('\n').map((x) => x.trim()).filter(Boolean)
     });
   });
@@ -905,12 +1095,45 @@ function bindEvents() {
   };
 
   // Hoje
-  $('start-now-btn').onclick = () => {
+  $('start-now-btn').onclick = async () => {
+    if (state.starting) return;
     if (state.session && state.session.queueIds && state.session.index < state.session.queueIds.length) showScreen('study');
-    else startSession({ mode: 'normal' });
+    else await startSession({ mode: 'normal' });
   };
   $('hard-day-btn').onclick = () => startSession({ mode: 'hard' });
   $('load-sample-btn').onclick = loadSample;
+  $('home-plan-btn').onclick = () => { state.planWeekOffset = 0; showScreen('manage'); showManageTab('plano'); };
+  $('home-edit-contest').onclick = () => {
+    const c = getActiveConcurso();
+    if (c) openContestEditor(c.id); else showScreen('manage');
+  };
+  $('packing-add-btn').onclick = async () => {
+    const c = getActiveConcurso(); if (!c) return;
+    c.oQueLevar = [...(c.oQueLevar || []), { text: '', checked: false }];
+    await window.db.put('concursos', c); renderHome();
+    const fields = $('packing-list').querySelectorAll('[data-pack-text]'); fields[fields.length - 1]?.focus();
+  };
+  $('enroll-start').onchange = (event) => saveEnrollmentField('inicio', event.target.value);
+  $('enroll-end').onchange = (event) => saveEnrollmentField('fim', event.target.value);
+  $('enroll-payment').onchange = (event) => saveEnrollmentField('pagamentoAte', event.target.value);
+  $('enroll-url').onchange = (event) => saveEnrollmentField('linkOficial', event.target.value.trim());
+  $('enroll-done').onchange = (event) => saveEnrollmentField('jaMeInscrevi', event.target.checked);
+  $('payment-done').onchange = async (event) => {
+    const c = getActiveConcurso(); if (!c) return;
+    c.inscricao = { ...(c.inscricao || {}), jaPaguei: event.target.checked, isento: event.target.checked ? false : Boolean(c.inscricao && c.inscricao.isento) };
+    await window.db.put('concursos', c); renderEnrollment(c);
+  };
+  $('payment-exempt').onchange = async (event) => {
+    const c = getActiveConcurso(); if (!c) return;
+    c.inscricao = { ...(c.inscricao || {}), isento: event.target.checked, jaPaguei: event.target.checked ? false : Boolean(c.inscricao && c.inscricao.jaPaguei) };
+    await window.db.put('concursos', c); renderEnrollment(c);
+  };
+  $('enroll-open-link').onclick = () => {
+    const url = $('enroll-url').value.trim();
+    if (/^https?:\/\//i.test(url)) window.open(url, '_blank', 'noopener');
+  };
+  $('plan-week-prev').onclick = () => { state.planWeekOffset--; renderManage(); };
+  $('plan-week-next').onclick = () => { state.planWeekOffset++; renderManage(); };
 
   // Estudo
   $('study-pause-btn').onclick = async () => {
@@ -970,23 +1193,29 @@ function bindEvents() {
   $('add-concurso-btn').onclick = async () => {
     const nome = $('new-c-name').value.trim();
     if (!nome) { toast('Digite o nome do concurso.'); return; }
+    const existing = state.editingConcursoId ? state.concursos.find((item) => item.id === state.editingConcursoId) : null;
     const c = {
-      id: window.uid('c'),
+      ...(existing || {}),
+      id: existing ? existing.id : window.uid('c'),
       nome,
       cargo: $('new-c-cargo').value.trim(),
       dataProva: $('new-c-date').value,
       formatoAlternativas: $('new-c-format').value,
-      materias: $('new-c-subjects').value.split('\n').map((s) => s.trim()).filter(Boolean).map((nome) => ({ nome, tipo: 'geral', questoes: 5, peso: 1, topicos: [] }))
+      materias: existing ? (existing.materias || []) : $('new-c-subjects').value.split('\n').map((s) => s.trim()).filter(Boolean).map((subject) => ({ nome: subject, tipo: 'geral', questoes: 5, peso: 1, topicos: [] }))
     };
+    if (existing && existing.dataProva !== c.dataProva) c.plan = generatePlan(c);
     await window.db.put('concursos', c);
     state.activeConcursoId = c.id;
     await window.db.setSetting('activeConcursoId', c.id);
     $('new-c-name').value = '';
     $('new-c-cargo').value = '';
     $('new-c-subjects').value = '';
+    state.editingConcursoId = null;
+    $('add-concurso-btn').textContent = 'Criar concurso';
+    $('manual-form').classList.add('hidden');
     await refreshAll();
     renderAll();
-    toast('Concurso criado!');
+    toast(existing ? 'Concurso atualizado!' : 'Concurso criado!');
   };
 
   // Edital PDF
@@ -1002,8 +1231,7 @@ function bindEvents() {
         st.textContent = `Lendo página ${p} de ${total}…`;
       });
       state.editalText = res.fullText;
-      const analysis = window.aiPdf.splitEditalText(res.fullText, 28000, $('edital-cargo').value.trim());
-      $('edital-analysis-info').textContent = `Texto encontrado: ${res.numPages} páginas e ${res.fullText.length.toLocaleString('pt-BR')} caracteres. A IA analisará ${analysis.analyzedPages} páginas em ${analysis.chunks.length} parte(s), total de ${analysis.analyzedChars.toLocaleString('pt-BR')} caracteres.${analysis.omittedPages ? ` ${analysis.omittedPages} páginas ficaram fora por limite de tamanho.` : ''}`;
+      $('edital-analysis-info').textContent = `Texto encontrado: ${res.numPages} páginas e ${res.fullText.length.toLocaleString('pt-BR')} caracteres. O Gemini receberá o texto inteiro em uma solicitação. Sem texto detectável nas páginas: ${res.emptyPages.length || 'nenhuma'}.`;
       st.textContent = `PDF lido: ${res.numPages} página(s).`;
       if (res.emptyPages.length) {
         warn.textContent = `Atenção: página(s) sem texto (talvez escaneada/imagem): ${res.emptyPages.join(', ')}.`;
@@ -1024,8 +1252,8 @@ function bindEvents() {
       button.onclick = async () => { await navigator.clipboard.writeText(window.aiPdf.buildEditalPrompt(state.editalText, $('edital-cargo').value.trim(), { part: i })); toast(`Parte ${i} copiada.`); };
       parts.appendChild(button);
     }
-    const prompt = window.aiPdf.buildEditalPrompt(state.editalText, $('edital-cargo').value.trim(), { part: 1 });
-    try { await navigator.clipboard.writeText(prompt); toast(analysis.chunks.length > 1 ? 'Parte 1 copiada. Use os botões para copiar as demais.' : 'Pedido copiado para a IA.'); }
+    const prompt = window.aiPdf.buildEditalPrompt(state.editalText, $('edital-cargo').value.trim());
+    try { await navigator.clipboard.writeText(prompt); toast(analysis.chunks.length > 1 ? 'Prompt completo copiado. Se a IA recusar, use as partes abaixo.' : 'Pedido copiado para a IA.'); }
     catch { $('edital-json-input').value = prompt; toast('Copie o pedido no campo abaixo.'); }
   };
 
@@ -1036,24 +1264,15 @@ function bindEvents() {
     const st = $('edital-pdf-status');
     st.textContent = 'Extraindo dados com o Gemini…';
     try {
-      const analysis = window.aiPdf.splitEditalText(state.editalText, 28000, $('edital-cargo').value.trim());
-      const results = [];
-      for (let i = 1; i <= analysis.chunks.length; i++) {
-        st.textContent = `Analisando parte ${i} de ${analysis.chunks.length}...`;
-        const prompt = window.aiPdf.buildEditalPrompt(state.editalText, $('edital-cargo').value.trim(), { part: i });
-        results.push(window.aiPdf.extractJson(await window.aiPdf.callGemini({ prompt, apiKey, model })));
-      }
-      const first = results[0] || {}; const subjects = new Map();
-      for (const result of results) for (const subject of (result.materias || [])) {
-        const key = String(subject.nome || '').trim().toLocaleLowerCase('pt-BR');
-        if (!subjects.has(key)) subjects.set(key, subject);
-        else subjects.get(key).topicos = [...new Set([...(subjects.get(key).topicos || []), ...(subject.topicos || [])])];
-      }
-      state.editalDraft = { ...first, materias: [...subjects.values()] };
+      const prompt = window.aiPdf.buildEditalPrompt(state.editalText, $('edital-cargo').value.trim());
+      const raw = await window.aiPdf.callGemini({ prompt, apiKey, model });
+      state.editalDraft = window.aiPdf.extractJson(raw);
       renderEditalPreview();
       st.textContent = 'Pronto! Confira e edite abaixo antes de salvar.';
     } catch (err) {
-      st.textContent = err.message;
+      st.textContent = apiKey && state.editalText.length > 45000
+        ? `${err.message} O edital inteiro (${state.editalText.length.toLocaleString('pt-BR')} caracteres) foi enviado, sem corte. Se a falha for por tamanho, use “Copiar prompt” por partes.`
+        : err.message;
     }
   };
 
@@ -1084,7 +1303,9 @@ function bindEvents() {
       cargo: d.cargo,
       dataProva: d.dataProva,
       formatoAlternativas: d.formatoAlternativas || '5 (A-E)',
-      materias: d.materias || []
+      materias: d.materias || [],
+      oQueLevar: (d.oQueLevar || []).map((item) => ({ text: typeof item === 'string' ? item : item.text || '', checked: false })),
+      inscricao: { ...(d.inscricao || {}), jaMeInscrevi: false, jaPaguei: false, isento: false }
     };
     c.plan = generatePlan(c);
     await window.db.put('concursos', c);
@@ -1121,6 +1342,10 @@ function bindEvents() {
   };
 
   $('gen-gemini-btn').onclick = async () => {
+    if (state.generating) return;
+    state.generating = true;
+    $('gen-gemini-btn').disabled = true;
+    try {
     const c = getActiveConcurso();
     if (!c) { toast('Crie ou selecione um concurso primeiro.'); return; }
     const materia = $('gen-subject').value;
@@ -1129,7 +1354,8 @@ function bindEvents() {
     const st = $('gen-status');
 
     const cached = await window.db.get('cache', cacheKey);
-    if (cached) {
+    const topicItems = getTopicItems(c.id, { materia, topico });
+    if (cached && topicItems.length) {
       st.textContent = `Este tópico já foi gerado em ${new Date(cached.at).toLocaleDateString('pt-BR')} (${cached.count} itens salvos). Não geramos de novo para economizar.`;
       return;
     }
@@ -1157,6 +1383,10 @@ function bindEvents() {
       st.textContent = `Salvos ${items.length} item(ns)!${warnings.length ? ' Avisos: ' + warnings.join(' ') : ''}`;
     } catch (err) {
       st.textContent = err.message + ' Você pode tentar de novo depois.';
+    }
+    } finally {
+      state.generating = false;
+      $('gen-gemini-btn').disabled = false;
     }
   };
 
