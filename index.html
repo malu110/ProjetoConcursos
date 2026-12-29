@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="description" content="Estudo para concursos com flashcards, questões, plano diário e revisão espaçada offline." />
+  <meta name="theme-color" content="#0f141d" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="ConcursoFoco" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="stylesheet" href="styles.css" />
+  <title>ConcursoFoco</title>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">ConcursoFoco</div>
+      <div class="topbar-right">
+        <select id="concurso-select" class="select-compact" aria-label="Concurso ativo"></select>
+        <button id="theme-toggle" class="btn-icon" title="Alternar modo claro/escuro" aria-label="Alternar tema">☀️</button>
+      </div>
+    </header>
+
+    <main>
+      <div id="backup-reminder" class="banner hidden">
+        <span>Faz mais de 7 dias desde o último backup.</span>
+        <button id="reminder-backup-btn" class="btn-sm btn-primary">Fazer agora</button>
+      </div>
+
+      <!-- HOJE -->
+      <section id="screen-home" class="screen active">
+        <div class="card">
+          <p class="small" id="home-concurso-label">Nenhum concurso selecionado</p>
+          <h1 id="home-title">Pronto para um bloco curto?</h1>
+          <p class="muted" id="home-subtitle">5 itens por vez. Sem pressão e sem acumular dias perdidos.</p>
+          <button id="start-now-btn" class="btn-hero">Começar agora</button>
+          <div class="row-between">
+            <button id="hard-day-btn" class="btn-ghost btn-sm grow">Dia difícil (só 5 questões)</button>
+            <button id="load-sample-btn" class="btn-ghost btn-sm grow hidden">Carregar exemplo rápido</button>
+          </div>
+        </div>
+
+        <div class="card" id="home-today-card">
+          <div class="row-between">
+            <h3>Plano de hoje</h3>
+            <span class="chip" id="home-phase-chip">Sem plano</span>
+          </div>
+          <p class="muted" id="home-today-summary">Configure um concurso em "Concursos" para gerar seu plano até a data da prova.</p>
+          <div class="grid-2">
+            <div class="card-subtle">
+              <div class="small">Bloco 1 (25 min)</div>
+              <strong id="block-1-label">Específicas</strong>
+            </div>
+            <div class="card-subtle">
+              <div class="small">Bloco 2 (25 min)</div>
+              <strong id="block-2-label">Gerais</strong>
+            </div>
+          </div>
+          <p class="small">Entre os blocos: pausa de 5 minutos. Se perder um dia, ele é redistribuído automaticamente.</p>
+        </div>
+
+        <div class="grid-2">
+          <div class="card center">
+            <div class="stat-num" id="stat-due">0</div>
+            <div class="small">Para revisar hoje</div>
+          </div>
+          <div class="card center">
+            <div class="stat-num" id="stat-mastered">0</div>
+            <div class="small">Dominados (3 dias)</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ESTUDO -->
+      <section id="screen-study" class="screen">
+        <div class="row-between">
+          <button id="study-pause-btn" class="btn-ghost btn-sm">Pausar e sair</button>
+          <span class="chip" id="study-mode-chip">Bloco de 5</span>
+        </div>
+
+        <div class="timer-box">
+          <div>
+            <div class="small" id="timer-phase-label">Bloco 1 · Específicas (25:00)</div>
+            <div class="timer-clock" id="timer-display">25:00</div>
+          </div>
+          <div class="row">
+            <button id="timer-toggle-btn" class="btn-sm">Iniciar timer</button>
+            <button id="timer-next-phase-btn" class="btn-sm btn-ghost">Próxima fase</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="row-between">
+            <span class="small" id="study-counter">Item 1 de 5</span>
+            <span class="small" id="study-origin-chip">IA</span>
+          </div>
+          <div class="progress"><div id="study-progress-fill" style="width:0%"></div></div>
+        </div>
+
+        <div id="study-card-area" class="card study-card">
+          <!-- Renderizado via app.js -->
+        </div>
+
+        <div id="study-empty" class="card center hidden">
+          <h2>Nada pendente neste bloco</h2>
+          <p class="muted">Você pode importar JSON, gerar um lote por tópico ou carregar um exemplo na tela Hoje.</p>
+          <button id="study-empty-home" class="btn-primary">Voltar para Hoje</button>
+        </div>
+      </section>
+
+      <!-- REVISÃO -->
+      <section id="screen-review" class="screen">
+        <h2>Revisão</h2>
+        <div class="card">
+          <div class="grid-2">
+            <label>Matéria
+              <select id="rev-subject"><option value="">Todas</option></select>
+            </label>
+            <label>Tópico
+              <select id="rev-topic"><option value="">Todos</option></select>
+            </label>
+          </div>
+          <div class="tabs">
+            <button class="tab active" data-rev-filter="all">Tudo</button>
+            <button class="tab" data-rev-filter="errors">Só erros</button>
+            <button class="tab" data-rev-filter="flashcard">Flashcards</button>
+            <button class="tab" data-rev-filter="questao">Questões</button>
+            <button class="tab" data-rev-filter="check">Conferir</button>
+          </div>
+          <div class="row-between">
+            <span class="small" id="rev-count">0 itens</span>
+            <button id="rev-start-filtered" class="btn-primary btn-sm">Estudar filtro</button>
+          </div>
+        </div>
+        <div id="rev-list" class="list"></div>
+      </section>
+
+      <!-- CONCURSOS / EDITAL / PLANO / PROVAS / IA -->
+      <section id="screen-manage" class="screen">
+        <h2>Concursos e Material</h2>
+        <div class="tabs">
+          <button class="tab active" data-mtab="concursos">Concursos</button>
+          <button class="tab" data-mtab="edital">Edital PDF</button>
+          <button class="tab" data-mtab="gerar">Gerar/JSON</button>
+          <button class="tab" data-mtab="provas">Provas antigas</button>
+          <button class="tab" data-mtab="plano">Plano</button>
+        </div>
+
+        <!-- Sub-aba Concursos -->
+        <div id="mtab-concursos" class="list">
+          <div class="card">
+            <h3>Novo concurso</h3>
+            <label>Nome do concurso / órgão <input type="text" id="new-c-name" placeholder="Ex.: TRT-2" /></label>
+            <label>Cargo <input type="text" id="new-c-cargo" placeholder="Ex.: Analista Administrativo" /></label>
+            <div class="grid-2">
+              <label>Data da prova <input type="date" id="new-c-date" /></label>
+              <label>Formato das alternativas
+                <select id="new-c-format">
+                  <option value="5 (A-E)">5 alternativas (A-E)</option>
+                  <option value="4 (A-D)">4 alternativas (A-D)</option>
+                  <option value="Certo/Errado">Certo / Errado</option>
+                </select>
+              </label>
+            </div>
+            <button id="add-concurso-btn" class="btn-primary">Criar concurso</button>
+          </div>
+          <div id="concursos-list" class="list"></div>
+        </div>
+
+        <!-- Sub-aba Edital PDF -->
+        <div id="mtab-edital" class="list hidden">
+          <div class="card">
+            <h3>Ler edital em PDF</h3>
+            <p class="small">A leitura é feita no seu navegador com pdf.js. O arquivo não sai do aparelho.</p>
+            <label>Arquivo do edital (PDF) <input type="file" id="edital-file" accept=".pdf,application/pdf" /></label>
+            <label>Cargo desejado <input type="text" id="edital-cargo" placeholder="Ex.: Técnico Judiciário — Área Administrativa" /></label>
+            <button id="edital-read-btn" class="btn-primary">Ler texto do PDF</button>
+            <div id="edital-pdf-status" class="small"></div>
+            <div id="edital-empty-warning" class="banner hidden"></div>
+          </div>
+
+          <div id="edital-extract-card" class="card hidden">
+            <h3>Extrair matérias e tópicos</h3>
+            <p class="small">Com chave Gemini: extrai direto. Sem chave: gere o prompt, cole em qualquer IA e cole o JSON de volta.</p>
+            <div class="row">
+              <button id="edital-gemini-btn" class="btn-primary grow">Extrair com Gemini</button>
+              <button id="edital-copy-prompt-btn" class="btn-ghost grow">Copiar prompt</button>
+            </div>
+            <label>Ou cole o JSON retornado pela IA
+              <textarea id="edital-json-input" placeholder='{"nome": "...", "cargo": "...", "dataProva": "2027-03-15", "materias": [...]}'></textarea>
+            </label>
+            <button id="edital-parse-json-btn" class="btn-ghost">Carregar para conferência</button>
+          </div>
+
+          <div id="edital-preview-card" class="card hidden">
+            <h3>Conferir e editar antes de salvar</h3>
+            <label>Nome do concurso <input type="text" id="pv-name" /></label>
+            <label>Cargo <input type="text" id="pv-cargo" /></label>
+            <div class="grid-2">
+              <label>Data da prova <input type="date" id="pv-date" /></label>
+              <label>Formato <input type="text" id="pv-format" placeholder="5 (A-E)" /></label>
+            </div>
+            <div id="pv-subjects" class="list"></div>
+            <button id="pv-add-subject-btn" class="btn-ghost btn-sm">+ Adicionar matéria</button>
+            <button id="pv-save-concurso-btn" class="btn-primary">Salvar concurso e gerar plano</button>
+          </div>
+        </div>
+
+        <!-- Sub-aba Gerar / Importar JSON -->
+        <div id="mtab-gerar" class="list hidden">
+          <div class="card">
+            <h3>Gerar lote (1 tópico por vez)</h3>
+            <p class="small">Lotes ficam salvos em cache para não gerar de novo. Sem chave de API? Copie o prompt e cole o JSON abaixo.</p>
+            <label>Matéria <select id="gen-subject"></select></label>
+            <label>Tópico <select id="gen-topic"></select></label>
+            <div class="grid-2">
+              <label>Flashcards <input type="number" id="gen-qtd-fc" min="0" max="10" value="3" /></label>
+              <label>Questões <input type="number" id="gen-qtd-q" min="0" max="10" value="3" /></label>
+            </div>
+            <div class="row">
+              <button id="gen-gemini-btn" class="btn-primary grow">Gerar com Gemini</button>
+              <button id="gen-copy-prompt-btn" class="btn-ghost grow">Copiar prompt</button>
+            </div>
+            <div id="gen-status" class="small"></div>
+          </div>
+
+          <div class="card">
+            <h3>Colar JSON de flashcards/questões</h3>
+            <textarea id="json-paste-input" placeholder='{"itens":[{"tipo":"flashcard","materia":"Português","topico":"Crase","origem":"ia","frente":"...","verso":"...","explicacao":"..."}]}'></textarea>
+            <button id="json-import-btn" class="btn-primary">Validar e salvar itens</button>
+            <div id="json-import-status" class="small"></div>
+          </div>
+        </div>
+
+        <!-- Sub-aba Provas Antigas -->
+        <div id="mtab-provas" class="list hidden">
+          <div class="card">
+            <h3>Importar prova antiga + gabarito (PDF)</h3>
+            <p class="small">Associa pelo número da questão, ignora anuladas, nunca inventa gabarito e marca questões que citam imagem/tabela para conferência.</p>
+            <label>PDF da prova antiga <input type="file" id="prova-file" accept=".pdf,application/pdf" /></label>
+            <label>PDF do gabarito <input type="file" id="gabarito-file" accept=".pdf,application/pdf" /></label>
+            <div class="grid-2">
+              <label>Matéria padrão <input type="text" id="prova-materia" value="Prova antiga" /></label>
+              <label>Tópico padrão <input type="text" id="prova-topico" value="Geral" /></label>
+            </div>
+            <button id="prova-process-btn" class="btn-primary">Ler PDFs e associar</button>
+            <div id="prova-status" class="small"></div>
+            <div id="prova-empty-warning" class="banner hidden"></div>
+          </div>
+        </div>
+
+        <!-- Sub-aba Plano -->
+        <div id="mtab-plano" class="list hidden">
+          <div class="card">
+            <div class="row-between">
+              <h3>Plano até a prova</h3>
+              <button id="plan-regen-btn" class="btn-ghost btn-sm">Redistribuir</button>
+            </div>
+            <p class="small" id="plan-meta">Mais tempo para matérias que valem mais. Último terço reservado para revisão.</p>
+            <div id="plan-list" class="list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- AJUSTES -->
+      <section id="screen-settings" class="screen">
+        <h2>Ajustes</h2>
+        <div class="card">
+          <h3>API do Gemini (opcional)</h3>
+          <p class="small">Cada pessoa digita a própria chave. Ela fica guardada somente neste aparelho e <strong>nunca</strong> entra no backup nem no código.</p>
+          <label>Chave de API do Gemini
+            <input type="password" id="set-api-key" placeholder="Cole sua chave AIza..." autocomplete="off" />
+          </label>
+          <label>Modelo
+            <input type="text" id="set-model" placeholder="gemini-3.5-flash-lite" />
+          </label>
+          <div class="row">
+            <button id="set-save-api-btn" class="btn-primary grow">Salvar chave</button>
+            <button id="set-clear-api-btn" class="btn-ghost">Remover chave</button>
+          </div>
+          <div id="set-api-status" class="small"></div>
+        </div>
+
+        <div class="card">
+          <h3>Backup em JSON</h3>
+          <p class="small" id="last-backup-label">Nenhum backup exportado ainda.</p>
+          <div class="row">
+            <button id="export-backup-btn" class="btn-primary grow">Exportar backup</button>
+          </div>
+          <label>Importar backup (.json)
+            <input type="file" id="import-backup-file" accept=".json,application/json" />
+          </label>
+          <button id="import-backup-btn" class="btn-ghost">Importar backup</button>
+          <p class="small">A chave de API não é incluída no arquivo de backup.</p>
+        </div>
+
+        <div class="card">
+          <h3>Instalar no celular e usar offline</h3>
+          <p class="small"><strong>Android (Chrome):</strong> toque nos 3 pontos → "Adicionar à tela inicial" ou "Instalar app".</p>
+          <p class="small"><strong>iPhone (Safari):</strong> toque no botão Compartilhar → "Adicionar à Tela de Início".</p>
+          <p class="small" id="sw-status">Verificando modo offline…</p>
+        </div>
+      </section>
+    </main>
+
+    <nav class="bottom-nav" aria-label="Navegação principal">
+      <button class="nav-btn active" data-screen="home"><span class="ico">🏠</span>Hoje</button>
+      <button class="nav-btn" data-screen="study"><span class="ico">🧠</span>Estudar</button>
+      <button class="nav-btn" data-screen="review"><span class="ico">🔎</span>Revisão</button>
+      <button class="nav-btn" data-screen="manage"><span class="ico">📚</span>Concursos</button>
+      <button class="nav-btn" data-screen="settings"><span class="ico">⚙️</span>Ajustes</button>
+    </nav>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="db.js"></script>
+  <script src="ai-pdf.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
