@@ -1,4 +1,4 @@
-const CACHE_NAME = 'concursofoco-v3';
+const CACHE_NAME = 'concursofoco-v4';
 const APP_ASSETS = [
   './',
   './index.html',

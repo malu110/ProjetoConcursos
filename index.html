@@ -33,16 +33,29 @@
       <section id="screen-home" class="screen active">
         <div class="card">
           <p class="small" id="home-concurso-label">Nenhum concurso selecionado</p>
-          <p id="home-countdown" class="countdown-line">Sem data de prova. Preencha no cadastro.</p>
+          <div class="home-shortcuts">
+            <div class="home-countdown-card">
+              <span class="small">Contagem para a prova</span>
+              <strong id="home-countdown" class="countdown-line">Sem data de prova</strong>
+            </div>
+            <button id="home-plan-btn" class="btn-primary home-plan-shortcut">Ver cronograma da semana</button>
+          </div>
           <button id="home-edit-contest" class="btn-link">Preencher ou editar dados do concurso</button>
           <h1 id="home-title">Pronto para um bloco curto?</h1>
           <p class="muted" id="home-subtitle">5 itens por vez. Sem pressão e sem acumular dias perdidos.</p>
+          <fieldset class="study-type-picker">
+            <legend>O que você quer estudar?</legend>
+            <div class="study-type-options">
+              <button type="button" class="study-type-btn" data-study-type="flashcard" aria-pressed="false">Flashcards</button>
+              <button type="button" class="study-type-btn" data-study-type="questao" aria-pressed="false">Questões</button>
+              <button type="button" class="study-type-btn active" data-study-type="mixed" aria-pressed="true">Misturar os dois</button>
+            </div>
+          </fieldset>
           <button id="start-now-btn" class="btn-hero">Começar agora</button>
           <div class="row-between">
             <button id="hard-day-btn" class="btn-ghost btn-sm grow">Dia difícil (só 5 questões)</button>
             <button id="load-sample-btn" class="btn-ghost btn-sm grow hidden">Carregar exemplo rápido</button>
           </div>
-          <button id="home-plan-btn" class="btn-ghost">Ver cronograma da semana</button>
         </div>
 
         <div class="card" id="home-today-card">

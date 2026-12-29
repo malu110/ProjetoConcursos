@@ -22,6 +22,7 @@ const state = {
   starting: false,
   generating: false,
   planWeekOffset: 0,
+  studyType: 'mixed',
   editingConcursoId: null
 };
 
@@ -144,6 +145,7 @@ async function init() {
   const paused = await window.db.getSetting('pausedSession', null);
   if (paused && paused.concursoId === state.activeConcursoId && Array.isArray(paused.queueIds) && paused.queueIds.length) {
     state.session = paused;
+    state.studyType = paused.contentType || 'mixed';
   }
   bindEvents();
   await loadSettingsUI();
@@ -260,10 +262,11 @@ function getActiveItems() {
   return state.items.filter((i) => !i.removed);
 }
 
-function getDueItems(onlyQuestions = false) {
+function getDueItems(onlyQuestions = false, studyType = 'mixed') {
   const today = window.todayKey(0);
   return getActiveItems().filter((i) => {
     if (onlyQuestions && i.tipo !== 'questao') return false;
+    if (studyType !== 'mixed' && i.tipo !== studyType) return false;
     const sr = i.sr || {};
     if (sr.mastered) return false;
     return !sr.due || sr.due <= today;
@@ -282,9 +285,16 @@ function renderHome() {
 
   if (state.session && state.session.queueIds && state.session.index < state.session.queueIds.length) {
     $('start-now-btn').textContent = 'Continuar bloco';
+    document.querySelectorAll('[data-study-type]').forEach((button) => { button.disabled = true; });
   } else {
     $('start-now-btn').textContent = 'Começar agora';
+    document.querySelectorAll('[data-study-type]').forEach((button) => { button.disabled = false; });
   }
+  document.querySelectorAll('[data-study-type]').forEach((button) => {
+    const active = button.dataset.studyType === state.studyType;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
 
   if (!c) {
     $('home-concurso-label').textContent = 'Nenhum concurso selecionado';
@@ -421,8 +431,8 @@ function getTodayStudyTopics(concurso) {
   return topics.filter((item, index) => topics.findIndex((other) => other.materia === item.materia && other.topico === item.topico) === index);
 }
 
-function getTopicItems(concursoId, topic) {
-  return getActiveItems().filter((item) => item.concursoId === concursoId && item.materia === topic.materia && item.topico === topic.topico);
+function getTopicItems(concursoId, topic, studyType = 'mixed') {
+  return getActiveItems().filter((item) => item.concursoId === concursoId && item.materia === topic.materia && item.topico === topic.topico && (studyType === 'mixed' || item.tipo === studyType));
 }
 
 function openGeneratorForTopic(topic) {
@@ -435,15 +445,17 @@ function openGeneratorForTopic(topic) {
   toast('Sem chave do Gemini: gere os itens para este tópico ou cole um JSON.');
 }
 
-async function generateTopicItems(concurso, topic, apiKey, model) {
+async function generateTopicItems(concurso, topic, apiKey, model, contentType = 'mixed') {
+  const hasFlashcards = getTopicItems(concurso.id, topic, 'flashcard').length > 0;
+  const hasQuestions = getTopicItems(concurso.id, topic, 'questao').length > 0;
   const prompt = window.aiPdf.buildTopicBatchPrompt({
     concursoNome: concurso.nome,
     cargo: concurso.cargo,
     materia: topic.materia,
     topico: topic.topico,
     formatoAlternativas: concurso.formatoAlternativas,
-    qtdFlashcards: 3,
-    qtdQuestoes: 3
+    qtdFlashcards: contentType === 'questao' || hasFlashcards ? 0 : 3,
+    qtdQuestoes: contentType === 'flashcard' || hasQuestions ? 0 : 3
   });
   const raw = await window.aiPdf.callGemini({ prompt, apiKey, model });
   const parsed = window.aiPdf.extractJson(raw);
@@ -454,12 +466,13 @@ async function generateTopicItems(concurso, topic, apiKey, model) {
   return items;
 }
 
-async function startSession({ mode = 'normal', customIds = null } = {}) {
+async function startSession({ mode = 'normal', customIds = null, contentType = state.studyType } = {}) {
   if (state.starting) return;
   state.starting = true;
   $('start-now-btn').disabled = true;
   try {
   const c = getActiveConcurso();
+  if (mode === 'hard') contentType = 'questao';
   if (!c) {
     toast('Crie ou carregue um concurso primeiro.');
     showScreen('manage');
@@ -479,33 +492,34 @@ async function startSession({ mode = 'normal', customIds = null } = {}) {
     }
   } else {
     const topics = getTodayStudyTopics(c);
-    const missing = topics.filter((topic) => !getTopicItems(c.id, topic).length);
+    const missing = topics.filter((topic) => !getTopicItems(c.id, topic, contentType).length);
     if (missing.length) {
       const apiKey = await window.db.getSetting('geminiApiKey', '');
       if (!apiKey) { openGeneratorForTopic(missing[0]); return; }
       if (state.generating) return;
       state.generating = true;
       try {
-        for (const topic of missing) await generateTopicItems(c, topic, apiKey, await window.db.getSetting('geminiModel', window.DEFAULT_MODEL));
+        for (const topic of missing) await generateTopicItems(c, topic, apiKey, await window.db.getSetting('geminiModel', window.DEFAULT_MODEL), contentType);
       } catch (error) {
         toast(`Não consegui gerar o tópico de hoje: ${error.message}`);
         return;
       } finally { state.generating = false; }
       await refreshAll();
     }
-    const pendingErrors = getActiveItems().filter((item) => item.sr && item.sr.lastResult === 'wrong' && !item.sr.mastered).slice(0, 2);
+    const pendingErrors = getActiveItems().filter((item) => item.sr && item.sr.lastResult === 'wrong' && !item.sr.mastered && (contentType === 'mixed' || item.tipo === contentType)).slice(0, 2);
     queueIds = pendingErrors.map((item) => item.id);
-    const topicPools = topics.map((topic) => getTopicItems(c.id, topic).filter((item) => !queueIds.includes(item.id)));
+    const topicPools = topics.map((topic) => getTopicItems(c.id, topic, contentType).filter((item) => !queueIds.includes(item.id)));
     // Reserve at least one space for each of today's specific and general topics.
     for (const pool of topicPools) if (pool.length && queueIds.length < 5) queueIds.push(pool.shift().id);
     for (const pool of topicPools) while (pool.length && queueIds.length < 5) queueIds.push(pool.shift().id);
-    const due = getDueItems(false).filter((item) => !queueIds.includes(item.id));
+    const due = getDueItems(false, contentType).filter((item) => !queueIds.includes(item.id));
     for (const item of due) if (queueIds.length < 5) queueIds.push(item.id);
   }
 
   state.session = {
     concursoId: c.id,
     mode,
+    contentType,
     queueIds,
     index: 0,
     totalInitial: queueIds.length,
@@ -576,7 +590,7 @@ function renderStudy() {
 
   empty.classList.add('hidden');
   area.classList.remove('hidden');
-  $('study-mode-chip').textContent = s.mode === 'hard' ? 'Dia difícil (5)' : (s.mode === 'filter' ? 'Revisão filtrada' : 'Bloco de 5');
+  $('study-mode-chip').textContent = s.mode === 'hard' ? 'Dia difícil · questões' : (s.mode === 'filter' ? 'Revisão filtrada' : `${s.contentType === 'flashcard' ? 'Flashcards' : s.contentType === 'questao' ? 'Questões' : 'Flashcards e questões'} · bloco de 5`);
   const total = s.queueIds.length;
   $('study-counter').textContent = `Item ${s.index + 1} de ${total}`;
   $('study-progress-fill').style.width = `${Math.round(((s.index) / Math.max(1, total)) * 100)}%`;
@@ -1100,7 +1114,14 @@ function bindEvents() {
     if (state.session && state.session.queueIds && state.session.index < state.session.queueIds.length) showScreen('study');
     else await startSession({ mode: 'normal' });
   };
-  $('hard-day-btn').onclick = () => startSession({ mode: 'hard' });
+  document.querySelectorAll('[data-study-type]').forEach((button) => {
+    button.onclick = () => {
+      if (state.starting || (state.session && state.session.index < state.session.queueIds.length)) return;
+      state.studyType = button.dataset.studyType;
+      renderHome();
+    };
+  });
+  $('hard-day-btn').onclick = () => startSession({ mode: 'hard', contentType: 'questao' });
   $('load-sample-btn').onclick = loadSample;
   $('home-plan-btn').onclick = () => { state.planWeekOffset = 0; showScreen('manage'); showManageTab('plano'); };
   $('home-edit-contest').onclick = () => {
