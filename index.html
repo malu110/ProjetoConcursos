@@ -142,16 +142,30 @@
         <h2>Concursos e Material</h2>
         <div class="tabs">
           <button class="tab active" data-mtab="concursos">Concursos</button>
-          <button class="tab" data-mtab="edital">Edital PDF</button>
-          <button class="tab" data-mtab="gerar">Gerar/JSON</button>
-          <button class="tab" data-mtab="provas">Provas antigas</button>
-          <button class="tab" data-mtab="plano">Plano</button>
         </div>
 
         <!-- Sub-aba Concursos -->
         <div id="mtab-concursos" class="list">
-          <div class="card">
-            <h3>Novo concurso</h3>
+          <div class="card guided-card">
+            <h3>Como você quer cadastrar seu concurso?</h3>
+            <p class="small">Escolha um caminho. Você poderá conferir tudo antes de salvar.</p>
+            <div class="guided-options">
+              <button class="btn-primary" data-create-mode="link">Buscar/colar link do edital</button>
+              <button class="btn-primary" data-create-mode="pdf">Enviar PDF do edital</button>
+              <button class="btn-primary" data-create-mode="manual">Preencher manualmente</button>
+            </div>
+          </div>
+          <div id="create-link" class="card hidden">
+            <h3>Buscar pelo link</h3>
+            <label>Link do edital ou da página do concurso <input type="url" id="edital-url" placeholder="https://..." /></label>
+            <button id="edital-url-open" class="btn-primary">Abrir link do edital</button>
+            <button id="edital-url-prompt" class="btn-ghost">Criar pedido de busca para uma IA</button>
+            <p class="small">Se o site não deixar o app acessar o link, abra-o, baixe o PDF e escolha “Enviar PDF do edital”.</p>
+          </div>
+          <div id="create-pdf" class="hidden"></div>
+          <div id="create-manual" class="hidden"></div>
+          <div id="manual-form" class="card hidden">
+            <h3>Preencher manualmente</h3>
             <label>Nome do concurso / órgão <input type="text" id="new-c-name" placeholder="Ex.: TRT-2" /></label>
             <label>Cargo <input type="text" id="new-c-cargo" placeholder="Ex.: Analista Administrativo" /></label>
             <div class="grid-2">
@@ -164,6 +178,7 @@
                 </select>
               </label>
             </div>
+            <label>Matérias (uma por linha) <textarea id="new-c-subjects" placeholder="Língua Portuguesa&#10;Conhecimentos específicos"></textarea></label>
             <button id="add-concurso-btn" class="btn-primary">Criar concurso</button>
           </div>
           <div id="concursos-list" class="list"></div>
@@ -171,6 +186,7 @@
 
         <!-- Sub-aba Edital PDF -->
         <div id="mtab-edital" class="list hidden">
+          <button class="btn-link" data-mtab="concursos">Voltar às opções de cadastro</button>
           <div class="card">
             <h3>Ler edital em PDF</h3>
             <p class="small">A leitura é feita no seu navegador com pdf.js. O arquivo não sai do aparelho.</p>
@@ -179,6 +195,7 @@
             <button id="edital-read-btn" class="btn-primary">Ler texto do PDF</button>
             <div id="edital-pdf-status" class="small"></div>
             <div id="edital-empty-warning" class="banner hidden"></div>
+            <div id="edital-analysis-info" class="small"></div>
           </div>
 
           <div id="edital-extract-card" class="card hidden">
@@ -188,6 +205,7 @@
               <button id="edital-gemini-btn" class="btn-primary grow">Extrair com Gemini</button>
               <button id="edital-copy-prompt-btn" class="btn-ghost grow">Copiar prompt</button>
             </div>
+            <div id="edital-prompt-parts" class="row hidden"></div>
             <label>Ou cole o JSON retornado pela IA
               <textarea id="edital-json-input" placeholder='{"nome": "...", "cargo": "...", "dataProva": "2027-03-15", "materias": [...]}'></textarea>
             </label>
@@ -207,6 +225,17 @@
             <button id="pv-save-concurso-btn" class="btn-primary">Salvar concurso e gerar plano</button>
           </div>
         </div>
+
+        <details class="advanced-tools">
+          <summary>Outras ferramentas do concurso</summary>
+          <p class="small">Gerar material: crie cartões e questões. Provas antigas: importe questões de PDFs. Plano: veja seus dias de estudo.</p>
+          <div class="tabs">
+            <button class="tab" data-mtab="gerar">Gerar material</button>
+            <button class="tab" data-mtab="provas">Provas antigas</button>
+            <button class="tab" data-mtab="plano">Plano de estudo</button>
+            <button class="tab" data-mtab="edital">Ler PDF</button>
+          </div>
+        </details>
 
         <!-- Sub-aba Gerar / Importar JSON -->
         <div id="mtab-gerar" class="list hidden">

@@ -210,6 +210,12 @@ function showManageTab(tab) {
   renderManage();
 }
 
+function showCreateMode(mode) {
+  $('create-link').classList.toggle('hidden', mode !== 'link');
+  $('manual-form').classList.toggle('hidden', mode !== 'manual');
+  showManageTab(mode === 'pdf' ? 'edital' : 'concursos');
+}
+
 function renderAll() {
   renderConcursoSelect();
   renderBackupReminder();
@@ -932,6 +938,34 @@ function bindEvents() {
     if (ids.length) startSession({ mode: 'filter', customIds: ids });
   };
 
+  // Fluxo simples de cadastro
+  document.querySelectorAll('[data-create-mode]').forEach((b) => b.onclick = () => showCreateMode(b.dataset.createMode));
+  $('edital-url-open').onclick = async () => {
+    try {
+      const u = new URL($('edital-url').value.trim()); if (!/^https?:$/.test(u.protocol)) throw new Error();
+      try {
+        const response = await fetch(u.href);
+        if (!response.ok) throw new Error();
+        const blob = await response.blob();
+        if (/pdf/i.test(blob.type) || /\.pdf(?:$|[?#])/i.test(u.href)) {
+          const transfer = new DataTransfer(); transfer.items.add(new File([blob], 'edital.pdf', { type: 'application/pdf' }));
+          $('edital-file').files = transfer.files; showManageTab('edital'); $('edital-read-btn').click(); return;
+        }
+        throw new Error();
+      } catch {
+        window.open(u.href, '_blank', 'noopener');
+        toast('O site bloqueou o acesso automático. Baixe o PDF e envie-o aqui.');
+      }
+    } catch { toast('Cole um link válido começando com http:// ou https://.'); }
+  };
+  $('edital-url-prompt').onclick = async () => {
+    showManageTab('edital');
+    $('edital-extract-card').classList.remove('hidden');
+    const prompt = `Pesquise na web o edital deste concurso: ${$('edital-url').value.trim() || '[link]'}\nCargo: [informe o cargo]. Liste TODAS as matérias gerais e específicas e todos os tópicos, sem resumir. Responda somente com JSON: {"nome":"","cargo":"","dataProva":"AAAA-MM-DD ou vazio","formatoAlternativas":"","materias":[{"nome":"","tipo":"geral ou especifica","questoes":5,"peso":1,"topicos":[]}]}`;
+    try { await navigator.clipboard.writeText(prompt); toast('Pedido copiado. Cole em uma IA com busca na web.'); }
+    catch { $('edital-json-input').value = prompt; showManageTab('edital'); }
+  };
+
   // Criar concurso manual
   $('add-concurso-btn').onclick = async () => {
     const nome = $('new-c-name').value.trim();
@@ -942,13 +976,14 @@ function bindEvents() {
       cargo: $('new-c-cargo').value.trim(),
       dataProva: $('new-c-date').value,
       formatoAlternativas: $('new-c-format').value,
-      materias: []
+      materias: $('new-c-subjects').value.split('\n').map((s) => s.trim()).filter(Boolean).map((nome) => ({ nome, tipo: 'geral', questoes: 5, peso: 1, topicos: [] }))
     };
     await window.db.put('concursos', c);
     state.activeConcursoId = c.id;
     await window.db.setSetting('activeConcursoId', c.id);
     $('new-c-name').value = '';
     $('new-c-cargo').value = '';
+    $('new-c-subjects').value = '';
     await refreshAll();
     renderAll();
     toast('Concurso criado!');
@@ -967,6 +1002,8 @@ function bindEvents() {
         st.textContent = `Lendo página ${p} de ${total}…`;
       });
       state.editalText = res.fullText;
+      const analysis = window.aiPdf.splitEditalText(res.fullText, 28000, $('edital-cargo').value.trim());
+      $('edital-analysis-info').textContent = `Texto encontrado: ${res.numPages} páginas e ${res.fullText.length.toLocaleString('pt-BR')} caracteres. A IA analisará ${analysis.analyzedPages} páginas em ${analysis.chunks.length} parte(s), total de ${analysis.analyzedChars.toLocaleString('pt-BR')} caracteres.${analysis.omittedPages ? ` ${analysis.omittedPages} páginas ficaram fora por limite de tamanho.` : ''}`;
       st.textContent = `PDF lido: ${res.numPages} página(s).`;
       if (res.emptyPages.length) {
         warn.textContent = `Atenção: página(s) sem texto (talvez escaneada/imagem): ${res.emptyPages.join(', ')}.`;
@@ -980,9 +1017,16 @@ function bindEvents() {
 
   $('edital-copy-prompt-btn').onclick = async () => {
     if (!state.editalText) { toast('Leia um edital PDF primeiro.'); return; }
-    const prompt = window.aiPdf.buildEditalPrompt(state.editalText, $('edital-cargo').value.trim());
-    try { await navigator.clipboard.writeText(prompt); toast('Prompt copiado! Cole em qualquer chat de IA.'); }
-    catch { $('edital-json-input').value = prompt; toast('Copie o prompt no campo abaixo.'); }
+    const analysis = window.aiPdf.splitEditalText(state.editalText, 28000, $('edital-cargo').value.trim());
+    const parts = $('edital-prompt-parts'); parts.innerHTML = ''; parts.classList.toggle('hidden', analysis.chunks.length < 2);
+    for (let i = 1; i <= analysis.chunks.length; i++) {
+      const button = document.createElement('button'); button.className = 'btn-ghost'; button.textContent = `Copiar parte ${i} de ${analysis.chunks.length}`;
+      button.onclick = async () => { await navigator.clipboard.writeText(window.aiPdf.buildEditalPrompt(state.editalText, $('edital-cargo').value.trim(), { part: i })); toast(`Parte ${i} copiada.`); };
+      parts.appendChild(button);
+    }
+    const prompt = window.aiPdf.buildEditalPrompt(state.editalText, $('edital-cargo').value.trim(), { part: 1 });
+    try { await navigator.clipboard.writeText(prompt); toast(analysis.chunks.length > 1 ? 'Parte 1 copiada. Use os botões para copiar as demais.' : 'Pedido copiado para a IA.'); }
+    catch { $('edital-json-input').value = prompt; toast('Copie o pedido no campo abaixo.'); }
   };
 
   $('edital-gemini-btn').onclick = async () => {
@@ -992,9 +1036,20 @@ function bindEvents() {
     const st = $('edital-pdf-status');
     st.textContent = 'Extraindo dados com o Gemini…';
     try {
-      const prompt = window.aiPdf.buildEditalPrompt(state.editalText, $('edital-cargo').value.trim());
-      const raw = await window.aiPdf.callGemini({ prompt, apiKey, model });
-      state.editalDraft = window.aiPdf.extractJson(raw);
+      const analysis = window.aiPdf.splitEditalText(state.editalText, 28000, $('edital-cargo').value.trim());
+      const results = [];
+      for (let i = 1; i <= analysis.chunks.length; i++) {
+        st.textContent = `Analisando parte ${i} de ${analysis.chunks.length}...`;
+        const prompt = window.aiPdf.buildEditalPrompt(state.editalText, $('edital-cargo').value.trim(), { part: i });
+        results.push(window.aiPdf.extractJson(await window.aiPdf.callGemini({ prompt, apiKey, model })));
+      }
+      const first = results[0] || {}; const subjects = new Map();
+      for (const result of results) for (const subject of (result.materias || [])) {
+        const key = String(subject.nome || '').trim().toLocaleLowerCase('pt-BR');
+        if (!subjects.has(key)) subjects.set(key, subject);
+        else subjects.get(key).topicos = [...new Set([...(subjects.get(key).topicos || []), ...(subject.topicos || [])])];
+      }
+      state.editalDraft = { ...first, materias: [...subjects.values()] };
       renderEditalPreview();
       st.textContent = 'Pronto! Confira e edite abaixo antes de salvar.';
     } catch (err) {

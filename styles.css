@@ -315,3 +315,86 @@ input[type="file"] { font-size: 0.88rem; color: var(--muted); width: 100%; }
   background: var(--surface-2);
 }
 .stat-num { font-size: 1.4rem; font-weight: 700; }
+
+.guided-options { display: grid; gap: 12px; }
+.guided-options button { min-height: 58px; font-size: 1rem; text-align: left; padding: 16px; }
+.advanced-tools { border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; background: var(--surface); }
+.advanced-tools summary { cursor: pointer; font-weight: 700; padding: 4px; }
+#edital-prompt-parts { flex-wrap: wrap; margin-top: 10px; }
+
+.timer-clock { font-variant-numeric: tabular-nums; font-weight: 700; font-size: 1.05rem; }
+
+.plan-day { display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); }
+.plan-day.today { border: 1px solid var(--primary); }
+
+.list { display: flex; flex-direction: column; gap: 10px; }
+.item-row {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bottom-nav {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  max-width: 640px;
+  margin: 0 auto;
+  padding-bottom: env(safe-area-inset-bottom);
+  z-index: 20;
+}
+.nav-btn {
+  background: transparent;
+  border-radius: 0;
+  padding: 10px 4px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+.nav-btn span.ico { font-size: 1.15rem; }
+.nav-btn.active { color: var(--primary); }
+
+.hidden { display: none !important; }
+.center { text-align: center; }
+.mt-1 { margin-top: 6px; }
+.divider { border: none; border-top: 1px solid var(--border); }
+
+.toast {
+  position: fixed;
+  bottom: 84px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--text);
+  color: var(--bg);
+  padding: 10px 16px;
+  border-radius: 999px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  z-index: 50;
+  max-width: 90vw;
+  text-align: center;
+  box-shadow: var(--shadow);
+}
+.subject-block {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--surface-2);
+}
+.stat-num { font-size: 1.4rem; font-weight: 700; }

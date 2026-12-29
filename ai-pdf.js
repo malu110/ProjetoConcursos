@@ -92,6 +92,7 @@ async function callGemini({ prompt, apiKey, model }) {
         contents: [{ parts: [{ text: prompt }] }],
         generationConfig: {
           temperature: 0.3,
+          maxOutputTokens: 8192,
           responseMimeType: 'application/json'
         }
       })
@@ -137,8 +138,34 @@ function extractJson(raw) {
 }
 
 // ---------- Prompts ----------
-function buildEditalPrompt(editalText, cargo) {
-  const snippet = editalText.slice(0, 45000);
+function splitEditalText(editalText, maxChars = 28000, cargo = '') {
+  const pages = String(editalText || '').split(/(?=--- P.{0,2}gina \d+ ---)/g).filter(Boolean);
+  const terms = [/conte.{0,2}do program.{0,2}tico/i, /conhecimentos gerais/i, /conhecimentos espec.{0,2}ficos/i, /anexo/i, /quadro de provas/i, /data da prova/i, /cargo/i];
+  if (cargo.trim()) terms.unshift(new RegExp(cargo.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
+  const ranked = pages.map((text, index) => ({ text, index, score: terms.reduce((n, re) => n + (re.test(text) ? 1 : 0), 0) }) ).sort((a, b) => b.score - a.score || a.index - b.index);
+  const chosen = [];
+  let used = 0;
+  for (const page of ranked) {
+    if (used + page.text.length > 120000 && chosen.length) continue;
+    chosen.push(page);
+    used += page.text.length;
+  }
+  chosen.sort((a, b) => a.index - b.index);
+  const chunks = [];
+  let current = '';
+  for (const page of chosen) {
+    if (current && current.length + page.text.length > maxChars) { chunks.push(current); current = ''; }
+    current += page.text + '\n\n';
+  }
+  if (current) chunks.push(current);
+  return { chunks, totalPages: pages.length, analyzedPages: chosen.length, totalChars: String(editalText || '').length,
+    analyzedChars: chosen.reduce((n, p) => n + p.text.length, 0), omittedPages: pages.length - chosen.length };
+}
+
+function buildEditalPrompt(editalText, cargo, options = {}) {
+  const analysis = splitEditalText(editalText, 28000, cargo || '');
+  const part = Math.min(Math.max(1, options.part || 1), analysis.chunks.length || 1);
+  const snippet = analysis.chunks[part - 1] || String(editalText || '').slice(0, 28000);
   return `Você é um assistente especialista em editais de concursos públicos brasileiros.
 Analise o texto do edital abaixo para o cargo: "${cargo || 'Cargo principal mencionado no edital'}".
 
@@ -160,6 +187,8 @@ Responda SOMENTE com JSON válido neste formato exato:
 }
 
 Regras:
+- Liste TODAS as materias gerais e especificas e TODOS os topicos do cargo escolhido. Nao resuma, una ou omita disciplinas. Confira anexos, quadro de provas, listas e tabelas.
+- Esta e a parte ${part} de ${analysis.chunks.length}. Se houver duvida, inclua o item para a pessoa conferir.
 - "tipo" deve ser "especifica" (conhecimentos específicos do cargo) ou "geral".
 - Se não houver número de questões ou peso explícito, estime 5 e peso 1 (ou deixe 1).
 - Extraia todos os tópicos cobrados para o cargo escolhido em português claro.
@@ -418,6 +447,7 @@ window.aiPdf = {
   callGemini,
   extractJson,
   buildEditalPrompt,
+  splitEditalText,
   buildTopicBatchPrompt,
   normalizeItems,
   matchProvaAndGabarito
